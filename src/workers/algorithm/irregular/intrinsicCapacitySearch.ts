@@ -312,9 +312,16 @@ export function runIntrinsicCapacityColdSearch(
 
         const constructionStartedAt = capture ? performance.now() : 0
         scored.sort(compareScoredCandidateReferences)
-        let builtCount = 0
+        // Experiment arm: build every fitting candidate state so the fanout can
+        // rank with the complete-path contact term before selecting three.
+        interface BuiltContactCandidate {
+          readonly state: IrregularBeamState
+          readonly gridSpan: IntrinsicCapacityGridSpan
+          readonly anchoredOccupiedKey: string
+          readonly sharedBoundaryLengthMm: number
+        }
+        const builtCandidates: BuiltContactCandidate[] = []
         for (const reference of scored) {
-          if (builtCount >= localLegalPlacementFanout) break
           const placedState = entry.state.withPlacement({
             remainingPreparedPieces,
             placedCollisionGeometry: new IrregularPlacedPiece({
@@ -342,15 +349,37 @@ export function runIntrinsicCapacityColdSearch(
             invalidCandidates += 1
             continue
           }
+          builtCandidates.push({
+            state: placedState,
+            gridSpan,
+            anchoredOccupiedKey,
+            sharedBoundaryLengthMm: placedState.sharedCollisionBoundaryLengthMm ?? 0
+          })
+        }
+        builtCandidates.sort(
+          (first, second) =>
+            Math.max(first.gridSpan.widthGrid, first.gridSpan.heightGrid) -
+              Math.max(second.gridSpan.widthGrid, second.gridSpan.heightGrid) ||
+            first.gridSpan.widthGrid * first.gridSpan.heightGrid -
+              second.gridSpan.widthGrid * second.gridSpan.heightGrid ||
+            first.gridSpan.widthGrid +
+              first.gridSpan.heightGrid -
+              (second.gridSpan.widthGrid + second.gridSpan.heightGrid) ||
+            second.sharedBoundaryLengthMm - first.sharedBoundaryLengthMm ||
+            compareStrings(first.anchoredOccupiedKey, second.anchoredOccupiedKey)
+        )
+        let builtCount = 0
+        for (const candidate of builtCandidates) {
+          if (builtCount >= localLegalPlacementFanout) break
           const added = pushSuccessor(
             successors,
             successorKeys,
             {
-              state: placedState,
+              state: candidate.state,
               placedDoubledMaterialAreaGrid2:
                 entry.placedDoubledMaterialAreaGrid2 + pieceMaterial,
-              anchoredOccupiedKey,
-              gridSpan,
+              anchoredOccupiedKey: candidate.anchoredOccupiedKey,
+              gridSpan: candidate.gridSpan,
               cavities: { count: 0, totalAreaMm2: 0 }
             },
             () => {
